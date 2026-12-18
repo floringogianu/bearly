@@ -1,17 +1,8 @@
-"""Fast pandas implementations of the two heaviest estimators.
+"""Optimized pandas backend for the public estimators.
 
-Same API, inputs and outputs as `core.get_paired_interval_estimates` and
-`core.get_performance_profiles` (pandas DataFrames in and out), backed by
-the vectorized bootstrap kernels in `bearly._kernels` — the same kernels
-used by `bearly.polars`, so pandas and polars results are identical given
-the same data.
-
-- probability of improvement is computed as ``mean([Y > X] + 0.5 * [Y == X])``
-  over all resampled runs at once; identical values to the U-statistic
-  formulation in `core`, without the per-task per-sample scipy overhead,
-- performance profiles broadcast over the whole tau grid on a single
-  flattened score matrix instead of an `np.vectorize` loop that
-  re-concatenates the scores per tau.
+Matches `bearly.reference`'s contracts and estimates, including its bootstrap
+results under identical resampling. Built-in statistics use the vectorized
+kernels in `bearly._kernels`; custom statistics use reference per-sample loops.
 """
 
 from typing import Literal, cast
@@ -28,7 +19,7 @@ from ._kernels import (
     resample_stacked,
     vectorized_stat,
 )
-from .core import (
+from .reference import (
     _check_group_col_collisions,
     _compute_interval_estimates,
     _empty_aggregate_frame,
@@ -77,13 +68,10 @@ def get_interval_estimates(
 ) -> pd.DataFrame:
     """Interval estimates per group, with CIs, as a pandas DataFrame.
 
-    Same contract and output as `bearly.core.get_interval_estimates`, but the
-    bootstrap loop runs in batch when `stat` is one of the built-ins (`iqm`,
-    `mean`, `median`, `optimality_gap`, including
-    `partial(optimality_gap, gamma=...)`): resample indices for the whole
-    bootstrap are drawn once into a (samples, runs) matrix and the statistic
-    is computed over its rows with no Python loop. Any other stat falls back
-    to the exact per-sample loop of the core implementation.
+    Same contract and output as `bearly.reference.get_interval_estimates`.
+    Built-in stats (`iqm`, `mean`, `median`, `optimality_gap`, including
+    `partial(optimality_gap, gamma=...)`) run batch-vectorized; any other
+    stat falls back to the reference per-sample loop.
 
     Returns:
         DataFrame: containing y, ymin, ymax, stat_fn.
@@ -93,7 +81,7 @@ def get_interval_estimates(
     fname, stat_fn = _resolve_stat(stat)
 
     # rows with a missing task or metric value cannot take part in the
-    # bootstrap, same as the core implementation
+    # bootstrap, same as the reference implementation
     df = df.dropna(subset=[task_col, metric_col])
     if df.empty:
         return _empty_aggregate_frame(group_cols)
@@ -132,15 +120,16 @@ def get_paired_interval_estimates(
     stat: PairedStat | tuple[str, PairedStat] | None = None,
     n_samples: int = 2000,
     confidence: float = 0.95,
+    progress: bool = False,
 ) -> pd.DataFrame:
     """Probability of improvement of one algorithm over another, with CIs.
 
-    Same contract as `bearly.core.get_paired_interval_estimates`, except
-    `stat` is optional: with the default (None), a vectorized probability of
-    improvement is used — equal values and results to
-    `bearly.probability_of_improvement`, without the per-sample scipy
-    overhead. Any other callable falls back to the plain per-sample
-    bootstrap loop.
+    Same contract as `bearly.reference.get_paired_interval_estimates`,
+    except `stat` is optional: with the default (None), a vectorized
+    probability of improvement is used — the same statistic as
+    `bearly.probability_of_improvement` (mean of [Y > X] + 0.5 * [Y == X]
+    over the runs), without the per-sample scipy overhead. Any other
+    callable falls back to the plain per-sample bootstrap loop.
 
     Returns:
         DataFrame: columns [X, Y, y, ymin, ymax, stat_fn].
@@ -150,7 +139,7 @@ def get_paired_interval_estimates(
 
     # rows with a missing task cannot take part in label-based alignment and
     # must never silently match each other; metric NaNs are kept so NaN
-    # semantics propagate through the paired stat (same as core).
+    # semantics propagate through the paired stat (same as reference).
     df_base = df.loc[df[algo_col] == baseline_algo].dropna(subset=[task_col])
     df_other = df.loc[df[algo_col] == other_algo].dropna(subset=[task_col])
 
@@ -166,14 +155,14 @@ def get_paired_interval_estimates(
 
     grouped_base = df_base.groupby(task_col)
     grouped_other = df_other.groupby(task_col)
-    base_tasks = [
-        cast(pd.Series, grouped_base.get_group(t)[metric_col]).to_numpy()
-        for t in common_tasks
-    ]
-    other_tasks = [
-        cast(pd.Series, grouped_other.get_group(t)[metric_col]).to_numpy()
-        for t in common_tasks
-    ]
+    base_tasks, other_tasks = [], []
+    for t in tqdm(common_tasks, f"{'task alignment':<16s}", disable=not progress):
+        base_tasks.append(
+            cast(pd.Series, grouped_base.get_group(t)[metric_col]).to_numpy()
+        )
+        other_tasks.append(
+            cast(pd.Series, grouped_other.get_group(t)[metric_col]).to_numpy()
+        )
 
     rng = np.random.default_rng()
     alpha = (1.0 - confidence) / 2.0
@@ -216,13 +205,13 @@ def get_performance_profiles(
     deviation: Literal["run_score", "mean_score"] = "run_score",
     n_samples: int = 2000,
     confidence: float = 0.95,
+    progress: bool = False,
 ) -> pd.DataFrame:
     """Performance profiles per group, with CIs, as a pandas DataFrame.
 
     Same contract and output shape as
-    `bearly.core.get_performance_profiles`. Each bootstrap sample is scored
-    against the whole tau grid with a single broadcast comparison instead of
-    an `np.vectorize` loop that re-concatenates the scores per tau.
+    `bearly.reference.get_performance_profiles`; each bootstrap sample is
+    scored against the whole tau grid with a single broadcast comparison.
 
     Returns:
         DataFrame: columns [group_cols..., y, ymin, ymax, stat_fn, tau],
@@ -238,14 +227,15 @@ def get_performance_profiles(
             raise ValueError("tau_values must contain at least one threshold")
 
     # rows with a missing task or metric value cannot take part in the
-    # bootstrap, same as the core implementation
+    # bootstrap, same as the reference implementation
     df = df.dropna(subset=[task_col, metric_col])
     if df.empty:
         return _empty_aggregate_frame(group_cols, extra_cols=("tau",))
     alpha = (1.0 - confidence) / 2.0
 
     rows = []
-    for group_keys, tasks in _tasks_by_group(df, group_cols, task_col, metric_col):
+    grouped = _tasks_by_group(df, group_cols, task_col, metric_col)
+    for group_keys, tasks in tqdm(grouped, f"{'pp':<16s}", disable=not progress):
         rng = np.random.default_rng()
         flat = np.concatenate(tasks)
 

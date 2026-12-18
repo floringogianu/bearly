@@ -1,8 +1,7 @@
-"""Tests for the fast pandas estimators in `bearly.fast`.
+"""Optimized pandas estimator implementation tests.
 
-Same semantics as `bearly.core` (point estimates must be identical, CI
-structure only), sharing the vectorized kernels with `bearly.polars`, which
-already has its own parity suite.
+Point estimates must agree with the trusted reference. Bootstrap CIs are
+compared structurally unless both implementations receive explicit resamples.
 """
 
 from functools import partial
@@ -12,7 +11,7 @@ import pandas as pd
 import pytest
 from scipy.stats import trim_mean
 
-import bearly.fast as bfast
+import bearly._pandas as bfast
 from bearly import (
     get_interval_estimates,
     get_paired_interval_estimates,
@@ -279,7 +278,7 @@ class _CallableMean:
 
 
 class TestFastContracts:
-    """Shared estimator contracts mirrored from `bearly.core`/`bearly.stat`."""
+    """Shared estimator contracts mirrored from `bearly.reference`/`bearly.stat`."""
 
     def test_callable_instance_stat_uses_type_name(self):
         res = bfast.get_interval_estimates(

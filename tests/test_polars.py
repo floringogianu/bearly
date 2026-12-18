@@ -1,4 +1,4 @@
-"""Parity and edge-case tests for the polars estimators in `bearly.polars`.
+"""Parity and edge-case tests for the polars estimators in `bearly._polars`.
 
 Point estimates must be identical to the pandas implementations (same
 statistic on the same data); bootstrap CIs are only checked structurally
@@ -10,7 +10,8 @@ import polars as pl
 import pytest
 
 import bearly
-from bearly import polars as bpl
+from bearly import _polars as bpl
+from bearly import reference
 
 from .conftest import ROWS, make_df
 
@@ -32,7 +33,7 @@ def final_df():
 
 class TestPairedPointEstimates:
     def test_matches_pandas(self, final_df):
-        pd_res = bearly.get_paired_interval_estimates(
+        pd_res = reference.get_paired_interval_estimates(
             final_df,
             compared=("agent", "A", "B"),
             stat=bearly.probability_of_improvement,
@@ -140,7 +141,7 @@ class TestPerformanceProfilesPointEstimates:
     @pytest.mark.parametrize("group_cols", [["agent"], ["agent", "step"]])
     def test_matches_pandas(self, deviation, group_cols):
         df_pd = make_df()
-        pd_res = bearly.get_performance_profiles(
+        pd_res = reference.get_performance_profiles(
             df_pd,
             tau_values=TAUS,
             metric_col="score",
@@ -164,7 +165,7 @@ class TestPerformanceProfilesPointEstimates:
         assert np.allclose(list(got.values()), list(want.values()))
 
     def test_nan_rows_dropped_like_pandas(self, nan_df):
-        pd_res = bearly.get_performance_profiles(
+        pd_res = reference.get_performance_profiles(
             nan_df,
             tau_values=TAUS,
             metric_col="score",
@@ -225,7 +226,7 @@ class _CallableMean:
 
 
 class TestPolarsContracts:
-    """Shared estimator contracts mirrored from `bearly.core`/`bearly.stat`."""
+    """Shared estimator contracts mirrored from `bearly.reference`/`bearly.stat`."""
 
     def test_callable_instance_stat_uses_type_name(self):
         res = bpl.get_interval_estimates(

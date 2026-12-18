@@ -2,7 +2,7 @@
 
 # beaRLy
 
-Unofficial, unsanctioned and unholy implementation of [rliable](https://github.com/google-research/rliable) for `pandas` tabular data.
+Unofficial, unsanctioned and unholy implementation of [rliable](https://github.com/google-research/rliable) for `pandas` and Polars tabular data.
 
 ## motivation
 
@@ -10,7 +10,7 @@ Unofficial, unsanctioned and unholy implementation of [rliable](https://github.c
 
 However, since I am using `pandas` a lot, I found it a bit tiresome to switch between pandas and the array-based API of `rliable` so I reimplemented some of the methods with `pandas`-first in mind.
 
-Furthermore, the core library only depends on `numpy` and two methods from `scipy`.
+The core library requires `pandas`, `numpy`, `scipy` and `tqdm`; Polars support is optional.
 
 **Disclaimer:** This is still work in progress, bugs are expected. The reference implementation should remain [rliable](https://github.com/google-research/rliable)!
 
@@ -18,14 +18,17 @@ Furthermore, the core library only depends on `numpy` and two methods from `scip
 ## installation
 
 ```bash
-# Core only
+# Core only (pandas)
 uv pip install git+https://github.com/floringogianu/bearly.git
+
+# Core + optional Polars DataFrame support
+uv pip install git+https://github.com/floringogianu/bearly.git#[polars]
 
 # Core plus the popular plotting stack
 uv pip install git+https://github.com/floringogianu/bearly.git#[plots]
 
-# Core + plots + development tools
-uv pip install git+https://github.com/floringogianu/bearly.git#[dev]
+# Development tools, in a repository checkout
+uv sync --all-groups
 ```
 
 ## functionality (so far)
@@ -34,11 +37,18 @@ uv pip install git+https://github.com/floringogianu/bearly.git#[dev]
 |----------|---------|
 | `get_interval_estimates` | Bootstrap‑based confidence intervals using stratified sampling with replacement |
 | `get_paired_interval_estimates` | Estimate the probability that one algorithm beats another |
-| `performance_profile` | The fraction of tasks that reach performance τ or higher for a range of tau values |
+| `get_performance_profiles` | The fraction of runs or task means that strictly exceed each threshold τ |
 
-All three estimation functions disable `tqdm` progress bars by default. They
-print status updates at most every 10 seconds and a final completion message to
-stderr instead. Pass `progress=True` to use bars instead.
+All three estimators accept a `pandas.DataFrame` or a `polars.DataFrame` and
+return a frame of the same family (`pandas` in → `pandas` out, Polars in →
+Polars out). Normal dispatch uses the built-in optimized pandas and Polars
+backends; custom statistics and paired stats remain supported. The original
+pandas implementation is preserved as an independent reference oracle in
+`bearly.reference`.
+
+All three accept `progress=False` by default; pass `progress=True` to show
+`tqdm` progress bars. The pandas reference implementation additionally prints
+periodic status updates to stderr when `progress=False`.
 
 Metrics:
 
@@ -105,15 +115,19 @@ We can also compute the **probability of improvement** over some baseline:
 # get the final scores
 df_final = df.groupby(["agent", "game", "trial"]).tail(1).reset_index()
 
-# probability that Rainbow beats DQN on final step
+# probability that Rainbow beats DQN on final step: baseline first, then other
 p_rainbow_vs_dqn = bearly.get_paired_interval_estimates(
     df_final,
-    compared=("agent", "Rainbow", "DQN"),
+    compared=("agent", "DQN", "Rainbow"),
     task_col="game",
     metric_col="hns",
     n_samples=2_000,
 )
 ```
+
+`compared` is `(algorithm_column, baseline, other)`. The default paired
+statistic is probability of improvement, `P(other > baseline)`; pass
+`stat=(name, callable)` to use another paired statistic.
 
 <img src="img/probability_of_improvement.png" alt="Probability of Improvement" width="50%"/>
 
@@ -125,7 +139,7 @@ p_rainbow_vs_dqn = bearly.get_paired_interval_estimates(
 Performance profiles:
 
 ```python
-pp = brly.get_performance_profiles(
+pp = bearly.get_performance_profiles(
     cnn_final,
     tau_values=np.linspace(0, 12, 101),
     metric_col="hns",
@@ -162,7 +176,7 @@ ci = bearly.get_interval_estimates(
 df_final = df.groupby(["model", "dataset", "trial"]).tail(1).reset_index()
 p_resnet_vs_lenet = bearly.get_paired_interval_estimates(
     df_final,
-    compared=("model", "ResNet", "LeNet"),
+    compared=("model", "LeNet", "ResNet"),
     task_col="dataset",
     metric_col="val_acc",
     n_samples=2_000,
@@ -207,4 +221,4 @@ independent bootstrap CIs live in `tests/reference/` as oracles.
 - [rliable](https://github.com/google-research/rliable) – original statistical framework for RL evaluation.
 - [plotnine](https://github.com/has2k1/plotnine) – ggplot‑style charting for Python.
 - [marimo](https://github.com/marimo-team/marimo) – interactive notebook framework.
-- Python ecosystem (pandas, numpy, scipy) – essential data‑science stack.
+- Python ecosystem (pandas, Polars, numpy, scipy) – essential data‑science stack.

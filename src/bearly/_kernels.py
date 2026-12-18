@@ -1,10 +1,10 @@
-"""Vectorized numpy bootstrap kernels, shared by `bearly.polars` and
-`bearly.fast`.
+"""Vectorized numpy bootstrap kernels shared by the pandas and polars
+backends (`bearly._pandas`, `bearly._polars`).
 
-All kernels operate on the `Tasks` domain type (list of per-task run arrays)
-and are loop-free over bootstrap samples: resample indices are drawn up
-front and the statistics are computed with broadcasts instead of per-sample
-scipy calls or `np.vectorize` loops.
+All kernels operate on the `Tasks` domain type (list of per-task run
+arrays) and are loop-free over bootstrap samples: resample indices are
+drawn up front and statistics computed with broadcasts instead of
+per-sample scipy calls or `np.vectorize` loops.
 """
 
 from functools import partial
@@ -39,10 +39,10 @@ def poi_point(base: Tasks, other: Tasks) -> float:
 def poi_boot(base: Tasks, other: Tasks, n_samples: int, rng: np.random.Generator):
     """Per-sample probability of improvement for the whole bootstrap.
 
-    Samples resampled run indices for every task up front, then computes one
-    outer comparison per task instead of one `mannwhitneyu` per task per
-    sample. Identical values to the U-statistic formulation
-    (`mannwhitneyu_u / (n_x * n_y)`, ties count 0.5).
+    Samples resampled run indices for every task up front, then computes
+    one outer comparison per task instead of one `mannwhitneyu` per task
+    per sample; equal to the U-statistic formulation
+    (`mannwhitneyu_u / (n_x * n_y)`, ties count 0.5) for the same resample.
     """
     estimates = np.zeros(n_samples)
     for runs_base, runs_other in zip(base, other):

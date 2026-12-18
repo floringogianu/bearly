@@ -1,11 +1,12 @@
-"""Tests for bearly.get_interval_estimates adherence to rliable semantics."""
+"""Reference-pandas interval-estimate semantics and rliable parity."""
 
 import numpy as np
 import pandas as pd
 import pytest
 
 import bearly
-from bearly.core import _generate_stratified_bootstrap
+from bearly import reference
+from bearly.reference import _generate_stratified_bootstrap
 
 from .reference import rliable_ref as rr
 
@@ -42,7 +43,7 @@ def test_point_estimates_match_rliable():
         ("optimality_gap", bearly.optimality_gap, rr.rliable_optimality_gap),
     ]
     for name, b_fn, ref_fn in specs:
-        out = bearly.get_interval_estimates(
+        out = reference.get_interval_estimates(
             df, b_fn, "score", "task", ["agent"], n_samples=50
         )
         row = out.loc[out["agent"] == "G"].iloc[0]
@@ -52,7 +53,7 @@ def test_point_estimates_match_rliable():
 
 def test_ci_contains_point_estimate_and_is_orderable():
     df = one_group_df(np.random.default_rng(2).uniform(0, 1, size=(5, 4)))
-    out = bearly.get_interval_estimates(
+    out = reference.get_interval_estimates(
         df, bearly.mean, "score", "task", ["agent"], n_samples=200
     )
     row = out.iloc[0]
@@ -61,7 +62,7 @@ def test_ci_contains_point_estimate_and_is_orderable():
 
 def test_tuple_name_is_used():
     df = one_group_df(np.random.default_rng(3).uniform(0, 1, size=(4, 3)))
-    out = bearly.get_interval_estimates(
+    out = reference.get_interval_estimates(
         df, ("custom name", bearly.mean), "score", "task", ["agent"], n_samples=50
     )
     assert out.loc[0, "stat_fn"] == "custom name"
@@ -69,7 +70,7 @@ def test_tuple_name_is_used():
 
 class TestGrouping:
     def test_one_row_per_group_and_stat_runs_per_group_independently(self, bench_df):
-        out = bearly.get_interval_estimates(
+        out = reference.get_interval_estimates(
             bench_df,
             bearly.mean,
             "score",
@@ -91,7 +92,7 @@ class TestGrouping:
     def test_runs_are_not_required_to_be_constant_across_tasks(self, bench_df):
         """Uneven run counts per task must not affect mean/median results."""
         df = bench_df.drop(index=[4])  # drop (A, t2, s0, r1): now uneven
-        out = bearly.get_interval_estimates(
+        out = reference.get_interval_estimates(
             df, bearly.mean, "score", "task", ["agent"], n_samples=50
         )
         sub = df[df["agent"] == "A"]
@@ -108,7 +109,7 @@ class TestGrouping:
         _, (lo99, hi99) = rr.rliable_boot_ci(
             matrix, rr.rliable_mean, reps=2_000, confidence=0.99, seed=5
         )
-        out = bearly.get_interval_estimates(
+        out = reference.get_interval_estimates(
             df, bearly.mean, "score", "task", ["agent"], n_samples=2_000
         )
         row = out.iloc[0]
@@ -116,7 +117,7 @@ class TestGrouping:
 
 class TestNullHandling:
     def test_nan_rows_are_dropped_before_grouping(self, nan_df):
-        out = bearly.get_interval_estimates(
+        out = reference.get_interval_estimates(
             nan_df, bearly.mean, "score", "task", ["agent"], n_samples=50
         )
         # (A, s0): t1 lost run 2 (NaN), t2 intact -> mean(t means)
@@ -133,7 +134,7 @@ class TestNullHandling:
                 "score": [np.nan, np.nan],
             }
         )
-        out = bearly.get_interval_estimates(
+        out = reference.get_interval_estimates(
             df, bearly.mean, "score", "task", ["agent"], n_samples=10
         )
         assert out.empty
@@ -147,7 +148,7 @@ class TestNullHandling:
                 "score": [1.0, 2.0, 10.0, 20.0],
             }
         )
-        out = bearly.get_interval_estimates(
+        out = reference.get_interval_estimates(
             df, bearly.mean, "score", "task", ["agent"], n_samples=10
         )
         assert len(out) == 2
@@ -163,7 +164,7 @@ class TestNullHandling:
                 "score": [1.0, 2.0, 5.0, 3.0],
             }
         )
-        out = bearly.get_interval_estimates(
+        out = reference.get_interval_estimates(
             df, bearly.mean, "score", "task", ["agent"], n_samples=10
         )
         a_row = out[out["agent"] == "A"].iloc[0]
@@ -174,7 +175,7 @@ class TestNullHandling:
 class TestDegenerateGeometry:
     def test_single_task(self):
         df = one_group_df(np.random.default_rng(0).uniform(size=(5, 1)))
-        out = bearly.get_interval_estimates(
+        out = reference.get_interval_estimates(
             df, bearly.mean, "score", "task", ["agent"], n_samples=20
         )
         assert len(out) == 1
@@ -184,7 +185,7 @@ class TestDegenerateGeometry:
         """One run per task per group: the stratified bootstrap has nothing to
         resample, so every CI collapses to the point estimate."""
         df = bench_df.groupby(["agent", "task"]).head(1)  # keep step 0 only
-        out = bearly.get_interval_estimates(
+        out = reference.get_interval_estimates(
             df, bearly.median, "score", "task", ["agent"], n_samples=50
         )
         assert not out.empty
@@ -197,7 +198,7 @@ class TestDegenerateGeometry:
 
 def test_output_dtypes():
     df = one_group_df(np.random.default_rng(0).uniform(size=(4, 3)))
-    out = bearly.get_interval_estimates(
+    out = reference.get_interval_estimates(
         df, bearly.mean, "score", "task", ["agent"], n_samples=10
     )
     assert pd.api.types.is_float_dtype(out["y"])
@@ -211,7 +212,7 @@ import functools
 class TestCallableStats:
     def test_functools_partial_is_accepted_and_named_after_wrapped_function(self):
         df = one_group_df(np.random.default_rng(4).uniform(0, 1, size=(4, 3)))
-        out = bearly.get_interval_estimates(
+        out = reference.get_interval_estimates(
             df,
             functools.partial(bearly.mean),
             "score",
@@ -228,7 +229,7 @@ class TestCallableStats:
                 return bearly.mean(data)
 
         df = one_group_df(np.random.default_rng(5).uniform(0, 1, size=(4, 3)))
-        out = bearly.get_interval_estimates(
+        out = reference.get_interval_estimates(
             df, MeanOfTaskMeans(), "score", "task", ["agent"], n_samples=20
         )
         assert out.loc[0, "stat_fn"] == "MeanOfTaskMeans"
@@ -236,7 +237,7 @@ class TestCallableStats:
 
     def test_tuple_name_still_wins_for_partial(self):
         df = one_group_df(np.random.default_rng(6).uniform(0, 1, size=(4, 3)))
-        out = bearly.get_interval_estimates(
+        out = reference.get_interval_estimates(
             df,
             ("pretty name", functools.partial(bearly.mean)),
             "score",
@@ -253,7 +254,7 @@ class TestValidation:
         df = one_group_df(np.random.default_rng(7).uniform(0, 1, size=(4, 3)))
         df[reserved] = "g"
         with pytest.raises(ValueError, match="collide"):
-            bearly.get_interval_estimates(
+            reference.get_interval_estimates(
                 df, bearly.mean, "score", "task", [reserved], n_samples=10
             )
 
@@ -261,7 +262,7 @@ class TestValidation:
     def test_confidence_outside_open_unit_interval_raises(self, bad_confidence):
         df = one_group_df(np.random.default_rng(8).uniform(0, 1, size=(4, 3)))
         with pytest.raises(ValueError, match="confidence"):
-            bearly.get_interval_estimates(
+            reference.get_interval_estimates(
                 df,
                 bearly.mean,
                 "score",
@@ -273,7 +274,7 @@ class TestValidation:
 
     def test_empty_frame_returns_empty_frame_with_full_schema(self):
         df = one_group_df(np.zeros((3, 2))).iloc[0:0]
-        out = bearly.get_interval_estimates(
+        out = reference.get_interval_estimates(
             df, bearly.mean, "score", "task", ["agent"], n_samples=10
         )
         assert out.empty
@@ -292,7 +293,7 @@ class TestValidation:
                 "score": [np.nan, np.nan],
             }
         )
-        out = bearly.get_interval_estimates(
+        out = reference.get_interval_estimates(
             df, bearly.mean, "score", "task", ["agent"], n_samples=10
         )
         assert out.empty

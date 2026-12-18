@@ -1,4 +1,4 @@
-from .core import (
+from .estimators import (
     get_interval_estimates,
     get_paired_interval_estimates,
     get_performance_profiles,
@@ -10,12 +10,10 @@ __all__ = (
     "get_interval_estimates",
     "get_paired_interval_estimates",
     "get_performance_profiles",
-    # metrics
     "iqm",
     "mean",
     "median",
+    "min_max_normalisation",
     "optimality_gap",
     "probability_of_improvement",
-    # utils
-    "min_max_normalisation",
 )

@@ -17,9 +17,10 @@ import polars as pl
 import pytest
 from rliable import metrics as rl_metrics
 
-import bearly.fast as bfast
-from bearly import core, iqm, mean, median, optimality_gap
-from bearly import polars as bpl
+import bearly._pandas as bfast
+from bearly import _polars as bpl
+from bearly import iqm, mean, median, optimality_gap
+from bearly import reference as core
 
 from .reference import rliable_ref as rr
 

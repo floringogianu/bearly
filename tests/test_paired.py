@@ -5,6 +5,7 @@ import pandas as pd
 import pytest
 
 import bearly
+from bearly import reference
 
 from .reference import rliable_ref as rr
 
@@ -30,7 +31,7 @@ def paired_df(
 class TestContract:
     def test_column_layout_and_row_shape(self):
         df = paired_df(np.ones((3, 4)), np.full((5, 4), 2.0))
-        out = bearly.get_paired_interval_estimates(
+        out = reference.get_paired_interval_estimates(
             df,
             ("agent", "base", "other"),
             "task",
@@ -45,7 +46,7 @@ class TestContract:
 
     def test_stat_name_default_and_tuple(self):
         df = paired_df(np.ones((2, 3)) + 1, np.zeros((2, 3)))
-        out = bearly.get_paired_interval_estimates(
+        out = reference.get_paired_interval_estimates(
             df,
             ("agent", "base", "other"),
             "task",
@@ -55,7 +56,7 @@ class TestContract:
         )
         assert out.loc[0, "stat_fn"] == "win-rate"
 
-        out = bearly.get_paired_interval_estimates(
+        out = reference.get_paired_interval_estimates(
             df,
             ("agent", "base", "other"),
             "task",
@@ -75,7 +76,7 @@ class TestSemantics:
 
         # bearly(compared=(base, other)) = P(other > base) == rliable_poi(other, base)
         expected = rr.rliable_poi(y, x)
-        out = bearly.get_paired_interval_estimates(
+        out = reference.get_paired_interval_estimates(
             df,
             ("agent", "base", "other"),
             "task",
@@ -90,7 +91,7 @@ class TestSemantics:
         x = rng.uniform(0, 1, size=(10, 8))
         y = x + rng.uniform(-0.2, 0.5, size=x.shape)
         df = paired_df(x, y)
-        out = bearly.get_paired_interval_estimates(
+        out = reference.get_paired_interval_estimates(
             df,
             ("agent", "base", "other"),
             "task",
@@ -107,7 +108,7 @@ class TestSemantics:
         x_small = np.full((5, 5), 0.0)
         y_big = np.full((5, 5), 1.0)
         df = paired_df(x_small, y_big)
-        out = bearly.get_paired_interval_estimates(
+        out = reference.get_paired_interval_estimates(
             df,
             ("agent", "base", "other"),
             "task",
@@ -117,7 +118,7 @@ class TestSemantics:
         )
         assert out.loc[0, "y"] == pytest.approx(1.0)
 
-        out = bearly.get_paired_interval_estimates(
+        out = reference.get_paired_interval_estimates(
             df,
             ("agent", "other", "base"),
             "task",
@@ -129,7 +130,7 @@ class TestSemantics:
 
     def test_identical_scores_is_half(self):
         df = paired_df(np.full((4, 3), 7.0), np.full((4, 3), 7.0))
-        out = bearly.get_paired_interval_estimates(
+        out = reference.get_paired_interval_estimates(
             df,
             ("agent", "base", "other"),
             "task",
@@ -152,7 +153,7 @@ class TestAlignment:
                 rows.extend([(name, task, r, s) for r, s in enumerate(col)])
         df = pd.DataFrame(rows, columns=["agent", "task", "run", "score"])
 
-        out = bearly.get_paired_interval_estimates(
+        out = reference.get_paired_interval_estimates(
             df,
             ("agent", "X", "Y"),
             "task",
@@ -173,7 +174,7 @@ class TestAlignment:
             }
         )
         with pytest.raises(ValueError, match="No common tasks"):
-            bearly.get_paired_interval_estimates(
+            reference.get_paired_interval_estimates(
                 df,
                 ("agent", "X", "Y"),
                 "task",
@@ -188,7 +189,7 @@ class TestAlignment:
         x = rng.uniform(size=(6, 4))
         y = rng.uniform(size=(6, 4))
         df1 = paired_df(x, y)
-        out1 = bearly.get_paired_interval_estimates(
+        out1 = reference.get_paired_interval_estimates(
             df1,
             ("agent", "base", "other"),
             "task",
@@ -197,7 +198,7 @@ class TestAlignment:
             n_samples=10,
         )
         df2 = df1.sample(frac=1.0, random_state=9).reset_index(drop=True)
-        out2 = bearly.get_paired_interval_estimates(
+        out2 = reference.get_paired_interval_estimates(
             df2,
             ("agent", "base", "other"),
             "task",
@@ -214,7 +215,7 @@ class TestAlignment:
         y = rng.uniform(size=(6, 4))
         df1 = paired_df(x, y)  # X column i -> task_i
         df2 = paired_df(np.roll(x, 1, axis=1), y)  # X column i -> task_{i-1}
-        out1 = bearly.get_paired_interval_estimates(
+        out1 = reference.get_paired_interval_estimates(
             df1,
             ("agent", "base", "other"),
             "task",
@@ -222,7 +223,7 @@ class TestAlignment:
             bearly.probability_of_improvement,
             n_samples=10,
         )
-        out2 = bearly.get_paired_interval_estimates(
+        out2 = reference.get_paired_interval_estimates(
             df2,
             ("agent", "base", "other"),
             "task",
@@ -242,7 +243,7 @@ class TestNullHandling:
         y = rng.uniform(size=(5, 3))
         y[0, 0] = np.nan
         df = paired_df(x, y)
-        out = bearly.get_paired_interval_estimates(
+        out = reference.get_paired_interval_estimates(
             df,
             ("agent", "base", "other"),
             "task",
@@ -272,7 +273,7 @@ class TestNullHandling:
                 "score": [1.0, 9.0, 2.0, 8.0],
             }
         )
-        out = bearly.get_paired_interval_estimates(
+        out = reference.get_paired_interval_estimates(
             df,
             ("agent", "X", "Y"),
             "task",
@@ -292,7 +293,7 @@ class TestNullHandling:
                 "score": [1.0, 9.0, 2.0, 99.0],
             }
         )
-        out = bearly.get_paired_interval_estimates(
+        out = reference.get_paired_interval_estimates(
             df,
             ("agent", "X", "Y"),
             "task",
@@ -310,7 +311,7 @@ import functools
 class TestCallableStatsAndValidation:
     def test_functools_partial_stat_is_named_after_wrapped_function(self):
         df = paired_df(np.ones((2, 3)) + 1, np.zeros((2, 3)))
-        out = bearly.get_paired_interval_estimates(
+        out = reference.get_paired_interval_estimates(
             df,
             ("agent", "base", "other"),
             "task",
@@ -327,7 +328,7 @@ class TestCallableStatsAndValidation:
                 return bearly.probability_of_improvement(baseline, Y)
 
         df = paired_df(np.zeros((2, 3)), np.ones((2, 3)))
-        out = bearly.get_paired_interval_estimates(
+        out = reference.get_paired_interval_estimates(
             df,
             ("agent", "base", "other"),
             "task",
@@ -340,7 +341,7 @@ class TestCallableStatsAndValidation:
 
     def test_tuple_name_still_wins_for_partial(self):
         df = paired_df(np.ones((2, 3)) + 1, np.zeros((2, 3)))
-        out = bearly.get_paired_interval_estimates(
+        out = reference.get_paired_interval_estimates(
             df,
             ("agent", "base", "other"),
             "task",
@@ -354,7 +355,7 @@ class TestCallableStatsAndValidation:
     def test_confidence_outside_open_unit_interval_raises(self, bad_confidence):
         df = paired_df(np.ones((2, 3)) + 1, np.zeros((2, 3)))
         with pytest.raises(ValueError, match="confidence"):
-            bearly.get_paired_interval_estimates(
+            reference.get_paired_interval_estimates(
                 df,
                 ("agent", "base", "other"),
                 "task",
@@ -377,7 +378,7 @@ class TestHeterogeneousTaskLabels:
             ("Y", 7, 0, 9.0),
         ]
         df = pd.DataFrame(rows, columns=["agent", "task", "run", "score"])
-        out = bearly.get_paired_interval_estimates(
+        out = reference.get_paired_interval_estimates(
             df,
             ("agent", "X", "Y"),
             "task",
@@ -398,10 +399,10 @@ class TestHeterogeneousTaskLabels:
         df = pd.DataFrame(rows, columns=["agent", "task", "run", "score"])
         shuffled = df.sample(frac=1.0, random_state=7).reset_index(drop=True)
         args = (("agent", "X", "Y"), "task", "score")
-        out1 = bearly.get_paired_interval_estimates(
+        out1 = reference.get_paired_interval_estimates(
             df, *args, bearly.probability_of_improvement, n_samples=10
         )
-        out2 = bearly.get_paired_interval_estimates(
+        out2 = reference.get_paired_interval_estimates(
             shuffled, *args, bearly.probability_of_improvement, n_samples=10
         )
         assert out1.loc[0, "y"] == pytest.approx(out2.loc[0, "y"])

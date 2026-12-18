@@ -1,19 +1,8 @@
-"""Polars-native implementations of the core estimators.
+"""Polars-native backends for the public estimators.
 
-Same semantics as `core.get_paired_interval_estimates` and
-`core.get_performance_profiles`, backed by the vectorized bootstrap kernels
-in `bearly._kernels`:
-
-- probability of improvement is computed directly as
-  ``mean([Y > X] + 0.5 * [Y == X])`` over all resampled runs at once, which
-  is exactly ``mannwhitneyu_u / (n_x * n_y)`` without the per-task scipy
-  call overhead,
-- performance profiles broadcast the comparison over the whole tau grid on
-  a single flattened score matrix, instead of re-concatenating the scores
-  per tau via ``np.vectorize``.
-
-Both functions take and return polars DataFrames. `bearly.fast` is the
-pandas equivalent of this module.
+Same semantics as `bearly.reference`, with polars DataFrames in and out,
+backed by the vectorized bootstrap kernels in `bearly._kernels`.
+`bearly._pandas` is the pandas equivalent of this module.
 """
 
 from typing import Literal
@@ -30,7 +19,7 @@ from ._kernels import (
     resample_stacked,
     vectorized_stat,
 )
-from .core import (
+from .reference import (
     _check_group_col_collisions,
     _compute_interval_estimates,
     _generate_stratified_bootstrap,
@@ -63,7 +52,7 @@ def _empty_frame(
 ) -> pl.DataFrame:
     """Empty result with the full output schema; group columns keep their
     backend-native input dtypes, estimate columns are Float64 and the stat
-    name is String (mirroring the core empty-frame contract)."""
+    name is String (mirroring the reference empty-frame contract)."""
     schema = {col: df.schema[col] for col in group_cols}
     schema.update(
         {
@@ -115,7 +104,7 @@ def get_interval_estimates(
     """Interval estimates per group using the shared vectorized kernels.
 
     Built-in aggregate statistics run over the entire bootstrap in batches.
-    Custom statistics retain the core implementation's per-sample fallback.
+    Custom statistics retain the reference implementation's per-sample fallback.
     """
     _validate_confidence(confidence)
     _check_group_col_collisions(group_cols)
@@ -159,11 +148,16 @@ def get_paired_interval_estimates(
     stat: PairedStat | tuple[str, PairedStat] | None = None,
     n_samples: int = 2000,
     confidence: float = 0.95,
+    progress: bool = False,
 ) -> pl.DataFrame:
     """Probability of improvement of one algorithm over another, with CIs.
 
-    Same contract as `bearly.core.get_paired_interval_estimates`, except it
-    takes and returns polars DataFrames.
+    Same contract as `bearly.reference.get_paired_interval_estimates`,
+    except it takes and returns polars DataFrames and `stat` is optional:
+    with the default (None), a vectorized probability of improvement is
+    used — the same statistic as `bearly.probability_of_improvement`,
+    without the per-sample scipy overhead. Any other callable falls back
+    to the plain per-sample bootstrap loop.
 
     Args:
         df: tabular data with at least the algorithm column, `task_col` and
@@ -172,11 +166,7 @@ def get_paired_interval_estimates(
             eg. ("agent", "DQN", "Rainbow").
         task_col: column of tasks used to align the two algorithms.
         metric_col: column of the compared metric.
-        stat: paired stat between the two aligned `Tasks`. If None (default),
-            a vectorized probability-of-improvement is used; equal values and
-            results to `bearly.probability_of_improvement`, but without the
-            per-sample scipy overhead. Any other callable falls back to the
-            plain per-sample bootstrap loop.
+        stat: paired stat between the two aligned `Tasks`.
         n_samples: number of bootstrap samples.
         confidence: confidence interval value.
 
@@ -188,7 +178,7 @@ def get_paired_interval_estimates(
 
     # rows with a missing task cannot take part in label-based alignment and
     # must never silently match each other; metric NaNs are kept so NaN
-    # semantics propagate through the paired stat (same as core).
+    # semantics propagate through the paired stat (same as reference).
     df_base = _drop_missing(df.filter(pl.col(algo_col) == baseline_algo), task_col)
     df_other = _drop_missing(df.filter(pl.col(algo_col) == other_algo), task_col)
 
@@ -211,8 +201,10 @@ def get_paired_interval_estimates(
             f"No common tasks found between {baseline_algo} and {other_algo}"
         )
 
-    base_tasks = [base_by_task[t] for t in common_tasks]
-    other_tasks = [other_by_task[t] for t in common_tasks]
+    base_tasks, other_tasks = [], []
+    for t in tqdm(common_tasks, f"{'task alignment':<16s}", disable=not progress):
+        base_tasks.append(base_by_task[t])
+        other_tasks.append(other_by_task[t])
 
     rng = np.random.default_rng()
     alpha = (1.0 - confidence) / 2.0
@@ -255,13 +247,13 @@ def get_performance_profiles(
     deviation: Literal["run_score", "mean_score"] = "run_score",
     n_samples: int = 2000,
     confidence: float = 0.95,
+    progress: bool = False,
 ) -> pl.DataFrame:
     """Performance profiles per group, with CIs, as a polars DataFrame.
 
-    Same contract as `bearly.core.get_performance_profiles`, except it takes
-    and returns polars DataFrames. Each bootstrap sample is scored against
-    the whole tau grid with a single broadcast comparison instead of an
-    `np.vectorize` loop that re-concatenates the scores per tau.
+    Same contract as `bearly.reference.get_performance_profiles`; each
+    bootstrap sample is scored against the whole tau grid with a single
+    broadcast comparison.
 
     Returns:
         DataFrame: columns [group_cols..., y, ymin, ymax, stat_fn, tau],
@@ -282,7 +274,8 @@ def get_performance_profiles(
     alpha = (1.0 - confidence) / 2.0
 
     rows = []
-    for key, tasks in _tasks_by_group(df, group_cols, task_col, metric_col):
+    grouped = _tasks_by_group(df, group_cols, task_col, metric_col)
+    for key, tasks in tqdm(grouped, f"{'pp':<16s}", disable=not progress):
         rng = np.random.default_rng()
         flat = np.concatenate(tasks)
 

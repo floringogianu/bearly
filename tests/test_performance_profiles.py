@@ -4,10 +4,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import bearly
+from bearly import reference
 
 from .reference import rliable_ref as rr
-from .test_core import one_group_df
+from .test_reference import one_group_df
 
 TAUS = np.linspace(0.0, 2.0, 9)
 
@@ -17,7 +17,7 @@ def test_point_profiles_match_rliable_run_score_default():
     matrix = rng.uniform(0, 2, size=(6, 5))
     df = one_group_df(matrix)
 
-    out = bearly.get_performance_profiles(
+    out = reference.get_performance_profiles(
         df,
         TAUS,
         metric_col="score",
@@ -35,7 +35,7 @@ def test_mean_score_deviation_matches_rliable():
     matrix = rng.uniform(0, 2, size=(5, 4))
     df = one_group_df(matrix)
 
-    out = bearly.get_performance_profiles(
+    out = reference.get_performance_profiles(
         df,
         TAUS,
         metric_col="score",
@@ -51,7 +51,7 @@ def test_mean_score_deviation_matches_rliable():
 
 def test_output_shape_and_dtypes():
     df = one_group_df(np.random.default_rng(2).uniform(0, 2, size=(4, 3)))
-    out = bearly.get_performance_profiles(
+    out = reference.get_performance_profiles(
         df, TAUS, "score", "task", ["agent"], n_samples=10
     )
     assert len(out) == len(TAUS)
@@ -64,7 +64,7 @@ def test_output_shape_and_dtypes():
 
 def test_monotone_decreasing_in_tau():
     df = one_group_df(np.random.default_rng(3).uniform(0, 2, size=(5, 6)))
-    out = bearly.get_performance_profiles(
+    out = reference.get_performance_profiles(
         df, TAUS, "score", "task", ["agent"], n_samples=10
     )
     y = out.sort_values("tau")["y"].to_numpy()
@@ -77,7 +77,7 @@ def test_ci_brackets_point_estimate():
     rng = np.random.default_rng(4)
     matrix = rng.uniform(0, 2, size=(6, 6))
     df = one_group_df(matrix)
-    out = bearly.get_performance_profiles(
+    out = reference.get_performance_profiles(
         df, TAUS, "score", "task", ["agent"], n_samples=200
     )
     assert (out["ymin"] <= out["y"] + 1e-12).all()
@@ -85,7 +85,7 @@ def test_ci_brackets_point_estimate():
 
 
 def test_grouping_interleaves_taus_per_group(bench_df):
-    out = bearly.get_performance_profiles(
+    out = reference.get_performance_profiles(
         bench_df, TAUS, "score", "task", ["agent"], n_samples=20
     )
     assert set(out["agent"]) == {"A", "B"}
@@ -96,7 +96,7 @@ def test_grouping_interleaves_taus_per_group(bench_df):
 
 def test_grouping_profiles_are_independent(bench_df):
     """B is constant 4.0; its profile is a step independent of A."""
-    out = bearly.get_performance_profiles(
+    out = reference.get_performance_profiles(
         bench_df,
         np.array([0.0, 1.0, 3.9, 4.0, 4.1]),
         "score",
@@ -111,7 +111,7 @@ def test_grouping_profiles_are_independent(bench_df):
 
 def test_tau_values_none_defaults_to_unit_interval():
     df = one_group_df(np.random.default_rng(5).uniform(0, 2, size=(3, 3)))
-    out = bearly.get_performance_profiles(
+    out = reference.get_performance_profiles(
         df, None, "score", "task", ["agent"], n_samples=10
     )
     assert len(out) == 101
@@ -124,13 +124,13 @@ def test_invalid_deviation_raises():
     df = one_group_df(np.random.default_rng(6).uniform(0, 1, size=(3, 3)))
     # set_performance_at_tau_stat has no else-branch: returns None
     with pytest.raises((TypeError, AttributeError, ValueError)):
-        bearly.get_performance_profiles(
+        reference.get_performance_profiles(
             df, TAUS, "score", "task", ["agent"], deviation="bogus", n_samples=10
         )
 
 
 def test_nan_metric_rows_are_dropped(nan_df):
-    out = bearly.get_performance_profiles(
+    out = reference.get_performance_profiles(
         nan_df, TAUS, "score", "task", ["agent"], n_samples=20
     )
     assert not out["y"].isna().any()
@@ -138,7 +138,7 @@ def test_nan_metric_rows_are_dropped(nan_df):
 
 def test_unsorted_group_keys_match_each_agent(bench_df):
     """Exploded rows must keep their agent label aligned with profile values."""
-    out = bearly.get_performance_profiles(
+    out = reference.get_performance_profiles(
         bench_df, np.array([0.0, 4.0]), "score", "task", ["agent"], n_samples=10
     )
     a = out[out["agent"] == "A"].sort_values("tau")["y"].to_numpy()
@@ -152,7 +152,7 @@ class TestValidation:
     def test_empty_tau_values_raise_early(self):
         df = one_group_df(np.random.default_rng(7).uniform(0, 1, size=(3, 3)))
         with pytest.raises(ValueError, match="tau"):
-            bearly.get_performance_profiles(
+            reference.get_performance_profiles(
                 df, np.array([]), "score", "task", ["agent"], n_samples=10
             )
 
@@ -161,7 +161,7 @@ class TestValidation:
         df = one_group_df(np.random.default_rng(8).uniform(0, 1, size=(3, 3)))
         df[reserved] = "g"
         with pytest.raises(ValueError, match="collide"):
-            bearly.get_performance_profiles(
+            reference.get_performance_profiles(
                 df, TAUS, "score", "task", [reserved], n_samples=10
             )
 
@@ -169,7 +169,7 @@ class TestValidation:
     def test_confidence_outside_open_unit_interval_raises(self, bad_confidence):
         df = one_group_df(np.random.default_rng(9).uniform(0, 1, size=(3, 3)))
         with pytest.raises(ValueError, match="confidence"):
-            bearly.get_performance_profiles(
+            reference.get_performance_profiles(
                 df,
                 TAUS,
                 "score",
@@ -181,7 +181,7 @@ class TestValidation:
 
     def test_empty_input_returns_empty_frame_with_full_schema(self):
         df = one_group_df(np.zeros((3, 2))).iloc[0:0]
-        out = bearly.get_performance_profiles(
+        out = reference.get_performance_profiles(
             df, TAUS, "score", "task", ["agent"], n_samples=10
         )
         assert out.empty
@@ -191,7 +191,7 @@ class TestValidation:
 
     def test_all_dropped_input_returns_empty_frame_with_full_schema(self):
         df = one_group_df(np.full((3, 2), np.nan))
-        out = bearly.get_performance_profiles(
+        out = reference.get_performance_profiles(
             df, TAUS, "score", "task", ["agent"], n_samples=10
         )
         assert out.empty

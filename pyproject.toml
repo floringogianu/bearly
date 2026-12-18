@@ -20,10 +20,14 @@ plots = [
     "pyarrow>=22.0.0",
     "rich>=14.2.0",
 ]
+polars = [
+    "polars>=1.0.0",
+]
 
 [dependency-groups]
 dev = [
     "bearly[plots]",
+    "bearly[polars]",
     "basedpyright>=1.37.0",
     "ruff>=0.14.10",
     "marimo[lsp]>=0.18.4",

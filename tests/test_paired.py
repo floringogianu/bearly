@@ -261,8 +261,9 @@ class TestNullHandling:
                 [np.array([1.0]), np.array([2.0])],
             )
 
-    def test_nan_in_alignment_column_raises_or_drops(self):
-        """NaN *task* labels must never silently match other NaN labels."""
+    def test_nan_in_alignment_column_is_dropped_not_matched(self):
+        """NaN *task* labels are dropped (consistent with interval behavior)
+        and must never silently match other NaN labels."""
         df = pd.DataFrame(
             {
                 "agent": ["X", "X", "Y", "Y"],
@@ -271,14 +272,136 @@ class TestNullHandling:
                 "score": [1.0, 9.0, 2.0, 8.0],
             }
         )
-        # np.unique keeps NaN in the task set; sorting the mixed
-        # {None : str} intersection blows up inside the library.
-        with pytest.raises(TypeError):
+        out = bearly.get_paired_interval_estimates(
+            df,
+            ("agent", "X", "Y"),
+            "task",
+            "score",
+            bearly.probability_of_improvement,
+            n_samples=10,
+        )
+        # both None-task rows dropped; aligned on t1 only: base 1.0, other 2.0
+        assert out.loc[0, "y"] == pytest.approx(1.0)
+
+    def test_nan_task_on_one_side_only_is_dropped(self):
+        df = pd.DataFrame(
+            {
+                "agent": ["X", "X", "Y", "Y"],
+                "task": ["t1", None, "t1", "t2"],
+                "run": [0, 0, 0, 0],
+                "score": [1.0, 9.0, 2.0, 99.0],
+            }
+        )
+        out = bearly.get_paired_interval_estimates(
+            df,
+            ("agent", "X", "Y"),
+            "task",
+            "score",
+            bearly.probability_of_improvement,
+            n_samples=10,
+        )
+        # X's None row dropped, so t2 never enters X's task set
+        assert out.loc[0, "y"] == pytest.approx(1.0)
+
+
+import functools
+
+
+class TestCallableStatsAndValidation:
+    def test_functools_partial_stat_is_named_after_wrapped_function(self):
+        df = paired_df(np.ones((2, 3)) + 1, np.zeros((2, 3)))
+        out = bearly.get_paired_interval_estimates(
+            df,
+            ("agent", "base", "other"),
+            "task",
+            "score",
+            functools.partial(bearly.probability_of_improvement),
+            n_samples=20,
+        )
+        assert out.loc[0, "stat_fn"] == "probability_of_improvement"
+        assert out.loc[0, "y"] == pytest.approx(0.0)
+
+    def test_callable_instance_stat_is_named_after_its_type(self):
+        class PoI:
+            def __call__(self, baseline, Y):
+                return bearly.probability_of_improvement(baseline, Y)
+
+        df = paired_df(np.zeros((2, 3)), np.ones((2, 3)))
+        out = bearly.get_paired_interval_estimates(
+            df,
+            ("agent", "base", "other"),
+            "task",
+            "score",
+            PoI(),
+            n_samples=20,
+        )
+        assert out.loc[0, "stat_fn"] == "PoI"
+        assert out.loc[0, "y"] == pytest.approx(1.0)
+
+    def test_tuple_name_still_wins_for_partial(self):
+        df = paired_df(np.ones((2, 3)) + 1, np.zeros((2, 3)))
+        out = bearly.get_paired_interval_estimates(
+            df,
+            ("agent", "base", "other"),
+            "task",
+            "score",
+            ("win-rate", functools.partial(bearly.probability_of_improvement)),
+            n_samples=20,
+        )
+        assert out.loc[0, "stat_fn"] == "win-rate"
+
+    @pytest.mark.parametrize("bad_confidence", [0.0, 1.0, -0.1, 1.5])
+    def test_confidence_outside_open_unit_interval_raises(self, bad_confidence):
+        df = paired_df(np.ones((2, 3)) + 1, np.zeros((2, 3)))
+        with pytest.raises(ValueError, match="confidence"):
             bearly.get_paired_interval_estimates(
                 df,
-                ("agent", "X", "Y"),
+                ("agent", "base", "other"),
                 "task",
                 "score",
                 bearly.probability_of_improvement,
                 n_samples=10,
+                confidence=bad_confidence,
             )
+
+
+class TestHeterogeneousTaskLabels:
+    def test_mixed_type_task_labels_align_without_global_ordering(self):
+        # common tasks are 1 and "t2" -> sorted()/np.unique would TypeError
+        rows = [
+            ("X", 1, 0, 0.0),
+            ("X", "t2", 0, 0.0),
+            ("X", "x-only", 0, 5.0),
+            ("Y", 1, 0, 1.0),
+            ("Y", "t2", 0, 1.0),
+            ("Y", 7, 0, 9.0),
+        ]
+        df = pd.DataFrame(rows, columns=["agent", "task", "run", "score"])
+        out = bearly.get_paired_interval_estimates(
+            df,
+            ("agent", "X", "Y"),
+            "task",
+            "score",
+            bearly.probability_of_improvement,
+            n_samples=10,
+        )
+        # aligned on {1, "t2"}: other strictly above base on both
+        assert out.loc[0, "y"] == pytest.approx(1.0)
+
+    def test_mixed_type_task_labels_are_deterministic_across_row_order(self):
+        rng = np.random.default_rng(12)
+        rows = []
+        for agent, tasks in [("X", [3, "a", "m"]), ("Y", [3, "a", "m"])]:
+            for t in tasks:
+                for r in range(3):
+                    rows.append((agent, t, r, float(rng.uniform())))
+        df = pd.DataFrame(rows, columns=["agent", "task", "run", "score"])
+        shuffled = df.sample(frac=1.0, random_state=7).reset_index(drop=True)
+        args = (("agent", "X", "Y"), "task", "score")
+        out1 = bearly.get_paired_interval_estimates(
+            df, *args, bearly.probability_of_improvement, n_samples=10
+        )
+        out2 = bearly.get_paired_interval_estimates(
+            shuffled, *args, bearly.probability_of_improvement, n_samples=10
+        )
+        assert out1.loc[0, "y"] == pytest.approx(out2.loc[0, "y"])

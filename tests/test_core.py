@@ -203,3 +203,97 @@ def test_output_dtypes():
     assert pd.api.types.is_float_dtype(out["y"])
     assert pd.api.types.is_float_dtype(out["ymin"])
     assert all(isinstance(s, str) for s in out["stat_fn"])
+
+
+import functools
+
+
+class TestCallableStats:
+    def test_functools_partial_is_accepted_and_named_after_wrapped_function(self):
+        df = one_group_df(np.random.default_rng(4).uniform(0, 1, size=(4, 3)))
+        out = bearly.get_interval_estimates(
+            df,
+            functools.partial(bearly.mean),
+            "score",
+            "task",
+            ["agent"],
+            n_samples=20,
+        )
+        assert out.loc[0, "stat_fn"] == "mean"
+        assert out.loc[0, "y"] == pytest.approx(df["score"].mean())
+
+    def test_callable_instance_is_named_after_its_type(self):
+        class MeanOfTaskMeans:
+            def __call__(self, data):
+                return bearly.mean(data)
+
+        df = one_group_df(np.random.default_rng(5).uniform(0, 1, size=(4, 3)))
+        out = bearly.get_interval_estimates(
+            df, MeanOfTaskMeans(), "score", "task", ["agent"], n_samples=20
+        )
+        assert out.loc[0, "stat_fn"] == "MeanOfTaskMeans"
+        assert out.loc[0, "y"] == pytest.approx(df["score"].mean())
+
+    def test_tuple_name_still_wins_for_partial(self):
+        df = one_group_df(np.random.default_rng(6).uniform(0, 1, size=(4, 3)))
+        out = bearly.get_interval_estimates(
+            df,
+            ("pretty name", functools.partial(bearly.mean)),
+            "score",
+            "task",
+            ["agent"],
+            n_samples=20,
+        )
+        assert out.loc[0, "stat_fn"] == "pretty name"
+
+
+class TestValidation:
+    @pytest.mark.parametrize("reserved", ["y", "ymin", "ymax", "stat_fn"])
+    def test_group_cols_colliding_with_output_columns_raise(self, reserved):
+        df = one_group_df(np.random.default_rng(7).uniform(0, 1, size=(4, 3)))
+        df[reserved] = "g"
+        with pytest.raises(ValueError, match="collide"):
+            bearly.get_interval_estimates(
+                df, bearly.mean, "score", "task", [reserved], n_samples=10
+            )
+
+    @pytest.mark.parametrize("bad_confidence", [0.0, 1.0, -0.1, 1.5])
+    def test_confidence_outside_open_unit_interval_raises(self, bad_confidence):
+        df = one_group_df(np.random.default_rng(8).uniform(0, 1, size=(4, 3)))
+        with pytest.raises(ValueError, match="confidence"):
+            bearly.get_interval_estimates(
+                df,
+                bearly.mean,
+                "score",
+                "task",
+                ["agent"],
+                n_samples=10,
+                confidence=bad_confidence,
+            )
+
+    def test_empty_frame_returns_empty_frame_with_full_schema(self):
+        df = one_group_df(np.zeros((3, 2))).iloc[0:0]
+        out = bearly.get_interval_estimates(
+            df, bearly.mean, "score", "task", ["agent"], n_samples=10
+        )
+        assert out.empty
+        assert list(out.columns) == ["agent", "y", "ymin", "ymax", "stat_fn"]
+        assert pd.api.types.is_float_dtype(out["y"])
+        assert pd.api.types.is_float_dtype(out["ymin"])
+        assert pd.api.types.is_float_dtype(out["ymax"])
+        assert pd.api.types.is_object_dtype(out["stat_fn"])
+
+    def test_all_dropped_frame_returns_empty_frame_with_full_schema(self):
+        df = pd.DataFrame(
+            {
+                "agent": ["A", "A"],
+                "task": ["t1", "t2"],
+                "run": [0, 0],
+                "score": [np.nan, np.nan],
+            }
+        )
+        out = bearly.get_interval_estimates(
+            df, bearly.mean, "score", "task", ["agent"], n_samples=10
+        )
+        assert out.empty
+        assert list(out.columns) == ["agent", "y", "ymin", "ymax", "stat_fn"]

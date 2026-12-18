@@ -1,6 +1,7 @@
 """Tests for bearly.get_performance_profiles against rliable rreferences."""
 
 import numpy as np
+import pandas as pd
 import pytest
 
 import bearly
@@ -145,3 +146,53 @@ def test_unsorted_group_keys_match_each_agent(bench_df):
     # A has scores 1..7 -> both taus pass some; B is 4.0 -> tau=0 yes, tau=4 no
     assert a[0] > a[1]
     np.testing.assert_allclose(b, [1.0, 0.0], atol=1e-12)
+
+
+class TestValidation:
+    def test_empty_tau_values_raise_early(self):
+        df = one_group_df(np.random.default_rng(7).uniform(0, 1, size=(3, 3)))
+        with pytest.raises(ValueError, match="tau"):
+            bearly.get_performance_profiles(
+                df, np.array([]), "score", "task", ["agent"], n_samples=10
+            )
+
+    @pytest.mark.parametrize("reserved", ["y", "ymin", "ymax", "stat_fn", "tau"])
+    def test_group_col_colliding_with_output_columns_raises(self, reserved):
+        df = one_group_df(np.random.default_rng(8).uniform(0, 1, size=(3, 3)))
+        df[reserved] = "g"
+        with pytest.raises(ValueError, match="collide"):
+            bearly.get_performance_profiles(
+                df, TAUS, "score", "task", [reserved], n_samples=10
+            )
+
+    @pytest.mark.parametrize("bad_confidence", [0.0, 1.0, -0.1, 1.5])
+    def test_confidence_outside_open_unit_interval_raises(self, bad_confidence):
+        df = one_group_df(np.random.default_rng(9).uniform(0, 1, size=(3, 3)))
+        with pytest.raises(ValueError, match="confidence"):
+            bearly.get_performance_profiles(
+                df,
+                TAUS,
+                "score",
+                "task",
+                ["agent"],
+                n_samples=10,
+                confidence=bad_confidence,
+            )
+
+    def test_empty_input_returns_empty_frame_with_full_schema(self):
+        df = one_group_df(np.zeros((3, 2))).iloc[0:0]
+        out = bearly.get_performance_profiles(
+            df, TAUS, "score", "task", ["agent"], n_samples=10
+        )
+        assert out.empty
+        assert list(out.columns) == ["agent", "y", "ymin", "ymax", "stat_fn", "tau"]
+        for col in ["y", "ymin", "ymax", "tau"]:
+            assert pd.api.types.is_float_dtype(out[col]), col
+
+    def test_all_dropped_input_returns_empty_frame_with_full_schema(self):
+        df = one_group_df(np.full((3, 2), np.nan))
+        out = bearly.get_performance_profiles(
+            df, TAUS, "score", "task", ["agent"], n_samples=10
+        )
+        assert out.empty
+        assert list(out.columns) == ["agent", "y", "ymin", "ymax", "stat_fn", "tau"]

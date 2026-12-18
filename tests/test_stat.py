@@ -37,6 +37,17 @@ class TestIQM:
     def test_single_task_single_run_is_that_value(self):
         assert iqm(tasks([7.0])) == pytest.approx(7.0)
 
+    def test_pooled_three_or_fewer_runs_trim_nothing(self):
+        # scipy trim_mean cuts floor(0.25 * n) from each end; for pooled
+        # n <= 3 nothing is cut, so IQM is the plain pooled mean.
+        assert iqm(tasks([1.0], [2.0], [100.0])) == pytest.approx(103.0 / 3.0)
+
+    def test_run_count_weighting_on_ragged_tasks(self):
+        # pooling ignores task boundaries: the 8-run task weighs 8x per point
+        data = tasks([0.0] * 8, [8.0] * 7 + [9.0])
+        pooled = np.concatenate(data)
+        assert iqm(data) == pytest.approx(trim_mean(pooled, 0.25))
+
 
 class TestMeanAndMedian:
     @pytest.mark.parametrize(
@@ -80,9 +91,16 @@ class TestOptimalityGap:
         data = tasks([10.0, 2.0])
         assert optimality_gap(data, gamma=10.0) == pytest.approx(10 - 6.0)
 
-    def test_nan_propagates(self):
-        data = tasks([np.nan, 0.5])
-        assert np.isnan(optimality_gap(data))
+    def test_non_finite_scores_raise(self):
+        # NaN and +/-inf must not silently masquerade as optimal/infinite gaps.
+        for bad in (np.nan, np.inf, -np.inf):
+            with pytest.raises(ValueError, match="non-finite"):
+                optimality_gap(tasks([bad, 0.5]))
+
+    @pytest.mark.parametrize("gamma", [np.nan, np.inf, -np.inf])
+    def test_non_finite_gamma_raises(self, gamma):
+        with pytest.raises(ValueError, match="finite gamma"):
+            optimality_gap(tasks([0.5, 1.0]), gamma=gamma)
 
 
 class TestProbabilityOfImprovement:
@@ -145,3 +163,75 @@ class TestProbabilityOfImprovement:
         other = [np.array([1.0, 2.0])]
         with pytest.raises(TypeError):
             probability_of_improvement(base, other)
+
+    def test_empty_inputs_raise(self):
+        with pytest.raises(ValueError, match="at least one"):
+            probability_of_improvement([], [])
+
+    def test_all_zero_run_pairs_raise(self):
+        with (
+            pytest.warns(RuntimeWarning, match="0 runs"),
+            pytest.raises(ValueError, match="no scoreable"),
+        ):
+            probability_of_improvement(tasks([]), tasks([]))
+
+    def test_zero_run_pair_warns_and_is_skipped(self):
+        base = tasks([], [1.0, 1.0])
+        other = tasks([2.0], [2.0, 3.0])
+        with pytest.warns(RuntimeWarning, match=r"task pair 0"):
+            out = probability_of_improvement(base, other)
+        assert out == pytest.approx(1.0)
+
+
+class TestDegenerateTasks:
+    """One shared degenerate-input policy for the aggregate stats."""
+
+    @pytest.mark.parametrize("stat_fn", [iqm, mean, median, optimality_gap])
+    def test_empty_outer_input_raises(self, stat_fn):
+        with pytest.raises(ValueError, match="at least one task"):
+            stat_fn([])
+
+    @pytest.mark.parametrize("stat_fn", [iqm, mean, median, optimality_gap])
+    def test_all_empty_tasks_raise(self, stat_fn):
+        with pytest.raises(ValueError, match="zero-run"):
+            stat_fn([np.array([]), np.array([])])
+
+    @pytest.mark.parametrize(
+        ("stat_fn", "expected"),
+        [(iqm, 2.0), (mean, 2.0), (median, 2.0), (optimality_gap, 0.0)],
+        ids=["iqm", "mean", "median", "optimality_gap"],
+    )
+    def test_zero_run_tasks_warn_and_are_skipped(self, stat_fn, expected):
+        data = [np.array([]), np.array([1.0, 3.0]), np.array([])]
+        with pytest.warns(RuntimeWarning, match=r"indices \[0, 2\]"):
+            out = stat_fn(data)
+        assert out == pytest.approx(expected)
+
+    @pytest.mark.parametrize("stat_fn", [iqm, mean, median, optimality_gap])
+    def test_non_1d_task_rejected(self, stat_fn):
+        with pytest.raises(ValueError, match="1-D"):
+            stat_fn([np.ones((2, 3))])
+
+    @pytest.mark.parametrize("stat_fn", [iqm, mean, median, optimality_gap])
+    def test_bare_matrix_rejected_instead_of_reinterpreting_axes(self, stat_fn):
+        # rliable-style (runs, tasks) matrix must not silently become 4 tasks
+        with pytest.raises(ValueError, match="bare 2-D"):
+            stat_fn(np.ones((4, 5)))
+
+
+class TestNumericalSafety:
+    def test_mean_no_overflow_on_large_finite_values(self):
+        data = tasks([1e308, 1e308], [1e308, 1e308])
+        out = mean(data)
+        assert np.isfinite(out)
+        assert out == pytest.approx(1e308, rel=1e-12)
+
+    def test_mean_large_cancelling_values(self):
+        assert mean(tasks([1e308, -1e308])) == pytest.approx(0.0, abs=1e292)
+
+    def test_median_no_overflow_on_large_float32_values(self):
+        # float32 3e38 overflows plain accumulation inside np.mean
+        data = [np.array([3e38, 3e38], dtype=np.float32)]
+        out = median(data)
+        assert np.isfinite(out)
+        assert out == pytest.approx(3e38, rel=1e-6)

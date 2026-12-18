@@ -1,3 +1,5 @@
+from typing import cast
+
 from pandas import DataFrame, Series
 
 __all__ = ("min_max_normalisation",)
@@ -23,24 +25,35 @@ def min_max_normalisation(
         metric (str): the column containing measurements.
     """
 
-    assert set(min_max.columns) == {"min", "max"}, (
-        f"Improper columns: {min_max.columns}, should be [min, max]."
-    )
-    assert min_max.index.name == col, (
-        f"Name of the min_max index is required to match `{col}`."
-    )
+    if set(min_max.columns) != {"min", "max"}:
+        raise ValueError(
+            f"Improper columns: {min_max.columns}, should be [min, max]."
+        )
+    if min_max.index.name != col:
+        raise ValueError(
+            f"Name of the min_max index is required to match `{col}`."
+        )
     vals_in_df = set(df[col].unique())
     idxs_in_min_max = set(min_max.index.values)
-    assert vals_in_df.issubset(idxs_in_min_max), (
-        f"All `{col}` values in `df` are rquired to be preset in the index of `min_max`!"
-        f" {vals_in_df - idxs_in_min_max} missing from `df`."
-    )
+    if not vals_in_df.issubset(idxs_in_min_max):
+        raise ValueError(
+            f"All `{col}` values in `df` are rquired to be preset in the index of `min_max`!"
+            f" {vals_in_df - idxs_in_min_max} missing from `df`."
+        )
+    reversed_bounds = min_max[min_max["min"] > min_max["max"]]
+    if not reversed_bounds.empty:
+        raise ValueError(
+            f"All `min` values in `min_max` must be less than or equal to `max`; "
+            f"reversed for: {list(reversed_bounds.index)}."
+        )
 
     # map is vectorized, preserves row order, and returns a Series for any
     # group shape (unlike groupby-apply, which changes its output layout with
-    # equal vs unequal group sizes).
-    mn = df[col].map(min_max["min"])
-    mx = df[col].map(min_max["max"])
-    res = ((df[metric] - mn) / (mx - mn)).rename(metric)
-    assert isinstance(res, Series), f"The result should be a pandas.Series: {res}"
+    # equal vs unequal group sizes). Casting ensures categorical mappings
+    # become numeric for subtraction.
+    groups = cast(Series, df[col])
+    mn = groups.map(cast(Series, min_max["min"])).astype(float)
+    mx = groups.map(cast(Series, min_max["max"])).astype(float)
+    res = (cast(Series, df[metric]) - mn) / (mx - mn)
+    res.name = metric
     return res

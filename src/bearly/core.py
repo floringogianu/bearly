@@ -1,6 +1,7 @@
+import functools
 import sys
 from time import monotonic
-from typing import Literal
+from typing import Literal, cast
 
 import numpy as np
 import pandas as pd
@@ -21,6 +22,64 @@ __all__ = (
     "get_performance_profiles",
 )
 
+_OUTPUT_COLS = ("y", "ymin", "ymax", "stat_fn")
+
+
+def _resolve_stat(stat):
+    """Normalize a stat specification into a ``(name, callable)`` pair.
+
+    Accepts any callable: plain functions use ``__name__``,
+    ``functools.partial`` is named after the (recursively unwrapped)
+    underlying callable, and other callable instances are named after their
+    type. An explicit ``(name, stat)`` tuple always wins.
+    """
+    if isinstance(stat, tuple):
+        return stat
+    fn = stat
+    while isinstance(fn, functools.partial):
+        fn = fn.func
+    name = getattr(fn, "__name__", None)
+    if not isinstance(name, str) or not name:
+        name = type(fn).__name__
+    return name, stat
+
+
+def _validate_confidence(confidence: float) -> None:
+    if not (0.0 < confidence < 1.0):
+        raise ValueError(
+            f"confidence must lie in the open interval (0, 1), got {confidence!r}"
+        )
+
+
+def _check_group_col_collisions(
+    group_cols: list[str], extra_reserved: tuple[str, ...] = ()
+) -> None:
+    reserved = {*_OUTPUT_COLS, *extra_reserved}
+    collisions = [col for col in group_cols if col in reserved]
+    if collisions:
+        raise ValueError(
+            f"group_cols {collisions} collide with reserved output columns "
+            f"{sorted(reserved)}; rename the grouping column(s)"
+        )
+
+
+def _task_sort_key(value) -> tuple[str, str]:
+    """Deterministic global order for heterogeneous (but hashable and
+    mutually comparable-by-equality) task labels."""
+    return (type(value).__name__, repr(value))
+
+
+def _empty_aggregate_frame(group_cols: list[str], extra_cols: tuple[str, ...] = ()):
+    """Empty result with the full output schema and sensible dtypes."""
+    cols = [*group_cols, *_OUTPUT_COLS, *extra_cols]
+    float_cols = {"y", "ymin", "ymax", "tau"}
+    return pd.DataFrame(
+        {
+            col: pd.Series(dtype=np.float64 if col in float_cols else object)
+            for col in cols
+        }
+    )
+
 
 def _generate_stratified_bootstrap(data: Tasks, rng: np.random.Generator) -> Tasks:
     """Resamples runs within each Task with replacement."""
@@ -37,7 +96,7 @@ def _compute_interval_estimates(
     metric_fn: AggregateStat[R],
     n_samples: int = 2000,
     confidence: float = 0.95,
-) -> BootAggregate:
+) -> BootAggregate[R]:
     rng = np.random.default_rng()
 
     # TODO: can this be faster?
@@ -51,7 +110,7 @@ def _compute_interval_estimates(
 
     point_estimate = metric_fn(data)
 
-    return BootAggregate(point_estimate, lower, upper)
+    return cast(BootAggregate[R], BootAggregate(point_estimate, lower, upper))
 
 
 def get_interval_estimates(
@@ -103,7 +162,9 @@ def get_interval_estimates(
     Returns:
         DataFrame: containing y, ymin, ymax, stat_fn
     """
-    fname, stat = stat if isinstance(stat, tuple) else (stat.__name__, stat)
+    _validate_confidence(confidence)
+    _check_group_col_collisions(group_cols)
+    fname, stat = _resolve_stat(stat)
     results = []
 
     # rows with a missing task or metric value cannot take part in the bootstrap
@@ -135,7 +196,7 @@ def get_interval_estimates(
         )
 
         # 4. Reconstruct Result Row
-        row = dict(zip(group_cols, group_keys))
+        row: dict[str, object] = dict(zip(group_cols, group_keys))
         row.update(
             {
                 "y": stats.point_estimate,
@@ -159,7 +220,9 @@ def get_interval_estimates(
                 )
                 last_status = now
 
-    return pd.DataFrame(results)
+    if not results:
+        return _empty_aggregate_frame(group_cols)
+    return pd.DataFrame(results, columns=[*group_cols, *_OUTPUT_COLS])
 
 
 def _compute_paired_estimates(
@@ -170,7 +233,7 @@ def _compute_paired_estimates(
     confidence: float = 0.95,
     pair_name: str = "",
     progress: bool = False,
-) -> BootAggregate:
+) -> BootAggregate[float]:
     """Compute estimate on paired identifiers, such as two algorithms using a
     paired aggregation function. For example, the probability of improvement.
     """
@@ -246,17 +309,21 @@ def get_paired_interval_estimates(
     """
 
     algo_col, baseline_algo, other_algo = compared
-    fname, stat = stat if isinstance(stat, tuple) else (stat.__name__, stat)
+    _validate_confidence(confidence)
+    fname, stat = _resolve_stat(stat)
 
-    # filter the two algorithms
-    df_base = df[df[algo_col] == baseline_algo]
-    df_other = df[df[algo_col] == other_algo]
+    # rows with a missing task cannot take part in label-based alignment and
+    # must never silently match each other; metric NaNs are kept so NaN
+    # semantics propagate through the paired stat (rliable parity).
+    df_base = df.loc[df[algo_col] == baseline_algo].dropna(subset=[task_col])
+    df_other = df.loc[df[algo_col] == other_algo].dropna(subset=[task_col])
 
-    # intersection of tasks (Alignment)
-    # TODO: we need some asserts or warnings here!!
-    base_task_set = np.unique(df_base[task_col])
-    other_task_set = np.unique(df_other[task_col])
-    common_tasks = sorted(list(set(base_task_set) & set(other_task_set)))
+    # intersection of tasks (Alignment). Task labels may be heterogeneous
+    # types, so never apply a global '<' ordering; use a deterministic
+    # (type name, repr) key instead.
+    base_task_set = set(pd.unique(df_base[task_col]))
+    other_task_set = set(pd.unique(df_other[task_col]))
+    common_tasks = sorted(base_task_set & other_task_set, key=_task_sort_key)
 
     if not common_tasks:
         raise ValueError(
@@ -270,11 +337,13 @@ def get_paired_interval_estimates(
     grouped_new = df_other.groupby(task_col)
 
     for task in common_tasks:
-        base_tasks.append(grouped_base.get_group(task)[metric_col].to_numpy())
-        other_tasks.append(grouped_new.get_group(task)[metric_col].to_numpy())
+        base_scores = cast(pd.Series, grouped_base.get_group(task)[metric_col])
+        other_scores = cast(pd.Series, grouped_new.get_group(task)[metric_col])
+        base_tasks.append(base_scores.to_numpy())
+        other_tasks.append(other_scores.to_numpy())
 
     # compute the bootstrapped paired stats
-    result: BootAggregate = _compute_paired_estimates(
+    result: BootAggregate[float] = _compute_paired_estimates(
         baseline=base_tasks,
         other=other_tasks,
         stat_fn=stat,
@@ -345,7 +414,14 @@ def get_performance_profiles(
             - y: the fraction of tasks achieving at least τ score
             - ymin, ymax: lower and upper confidence bounds for y
     """
-    tau_values = np.linspace(0, 1.0, 101) if tau_values is None else tau_values
+    _validate_confidence(confidence)
+    _check_group_col_collisions(group_cols, extra_reserved=("tau",))
+    if tau_values is None:
+        tau_values = np.linspace(0, 1.0, 101)
+    else:
+        tau_values = np.asarray(tau_values, dtype=float)
+        if tau_values.size == 0:
+            raise ValueError("tau_values must contain at least one threshold")
     stat = set_performance_at_tau_stat(tau_values, deviation)
 
     # y, ymin, ymax are lists now, one value for each tau
@@ -359,6 +435,8 @@ def get_performance_profiles(
         confidence,
         progress=progress,
     )
+    if pp.empty:
+        return _empty_aggregate_frame(group_cols, extra_cols=("tau",))
     # add tau as column
     pp["tau"] = [tau_values] * len(pp)
     # explode the lists to one value per row

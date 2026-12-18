@@ -199,19 +199,16 @@ def _(cnn):
 
 @app.cell
 def _(brly, cnn_final, pd):
-    # using DQN as a baseline
-    # it takes a while, don't worry :)
     pis = []
     for agent in ["C51", "IQN", "Rainbow", "QR-DQN"]:
         # print(f"computing p({agent} > DQN)")
         pis.append(
             brly.get_paired_interval_estimates(
                 cnn_final,
-                ("agent", agent, "DQN"),
-                "rom",
-                "hns",
-                ("p_improve", brly.probability_of_improvement),
-                2000,
+                compared=("agent", "DQN", agent),
+                task_col="rom",
+                metric_col="hns",
+                n_samples=2000,
             )
         )
     pis = pd.concat(pis, ignore_index=True)
@@ -227,7 +224,7 @@ def _(pis):
 @app.cell
 def _(p9, pis):
     probability_of_improvement = (
-        p9.ggplot(pis, p9.aes(x="X", fill="X", color="X"))
+        p9.ggplot(pis, p9.aes(x="Y", fill="Y", color="Y"))
         + p9.geom_crossbar(p9.aes(y="y", ymin="ymin", ymax="ymax"), alpha=0.1)
         + p9.coord_flip()
         # + p9.scale_color_discrete(breaks=reversed)

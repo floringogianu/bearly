@@ -1,3 +1,15 @@
+## v0.3.0 (2026-12-18)
+
+### Feat
+
+- promote optimized estimator backends
+
+### Fix
+
+- release without a uv lockfile
+- correct paired demo comparison direction
+- harden estimator and metric edge cases
+
 ## v0.2.1 (2026-11-28)
 
 ### Fix
